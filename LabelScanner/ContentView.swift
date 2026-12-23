@@ -1,69 +1,57 @@
 import SwiftUI
+import VisionKit
 
 struct ContentView: View {
 
     @State private var recognizedText: [String] = []
-    @State private var errorMessage = ""
-
-    private let ocrService = OCRService()
 
     var body: some View {
 
-        ScrollView {
+        VStack(spacing: 16) {
 
-            VStack(spacing: 20) {
+            Text("Label Scanner")
+                .font(.largeTitle)
+                .bold()
 
-                Text("Label Scanner")
-                    .font(.largeTitle)
-                    .bold()
+            if DataScannerViewController.isSupported &&
+                DataScannerViewController.isAvailable {
 
-                Image("sample_label")
-                    .resizable()
-                    .scaledToFit()
-                    .frame(maxHeight: 350)
+                LiveScannerView(
+                    recognizedText: $recognizedText
+                )
+                .frame(height: 400)
+                .clipShape(
+                    RoundedRectangle(cornerRadius: 16)
+                )
 
-                Button("Recognize Text") {
-                    recognizeLabel()
-                }
-                .buttonStyle(.borderedProminent)
+            } else {
 
-                Text("Recognition Results")
-                    .font(.headline)
+                Text("Live scanner is unavailable.")
+                    .foregroundStyle(.red)
+            }
 
-                ForEach(
-                    recognizedText.indices,
-                    id: \.self
-                ) { index in
+            Text("Recognised Text")
+                .font(.headline)
 
-                    Text(recognizedText[index])
-                        .frame(
-                            maxWidth: .infinity,
-                            alignment: .leading
-                        )
-                }
+            ScrollView {
 
-                if !errorMessage.isEmpty {
-                    Text(errorMessage)
-                        .foregroundStyle(.red)
+                VStack(alignment: .leading, spacing: 8) {
+
+                    ForEach(
+                        recognizedText.indices,
+                        id: \.self
+                    ) { index in
+
+                        Text(recognizedText[index])
+                            .frame(
+                                maxWidth: .infinity,
+                                alignment: .leading
+                            )
+                    }
                 }
             }
-            .padding()
         }
-    }
-
-    private func recognizeLabel() {
-
-        guard let image = UIImage(named: "sample_label") else {
-            errorMessage = "Sample image not found."
-            return
-        }
-
-        do {
-            recognizedText = try ocrService.recognizeText(in: image)
-            errorMessage = ""
-        } catch {
-            errorMessage = error.localizedDescription
-        }
+        .padding()
     }
 }
 
