@@ -7,6 +7,7 @@ struct ContentView: View {
 
     private let sorter = SpatialTextSorter()
     private let extractor = SpatialFieldExtractor()
+    private let splitter = TextBlockSplitter()
 
     // MARK: - Computed Properties
 
@@ -15,11 +16,15 @@ struct ContentView: View {
     }
 
     private var minQty: Int? {
-        extractor.extractMinQty(from: recognizedText)
+        extractor.extractMinQty(from: processedText)
     }
 
     private var ctnQty: Int? {
-        extractor.extractCtnQty(from: recognizedText)
+        extractor.extractCtnQty(from: processedText)
+    }
+    
+    private var processedText: [RecognizedTextBlock] {
+        splitter.split(recognizedText)
     }
 
     // MARK: - Main View
