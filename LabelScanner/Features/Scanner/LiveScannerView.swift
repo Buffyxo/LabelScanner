@@ -3,7 +3,7 @@ import VisionKit
 
 struct LiveScannerView: UIViewControllerRepresentable {
 
-    @Binding var recognizedText: [String]
+    @Binding var recognizedText: [RecognizedTextBlock]
 
     func makeUIViewController(
         context: Context
@@ -11,7 +11,7 @@ struct LiveScannerView: UIViewControllerRepresentable {
 
         let scanner = DataScannerViewController(
             recognizedDataTypes: [
-                .text()
+                .text(languages: ["en-US"])
             ],
             qualityLevel: .accurate,
             recognizesMultipleItems: true,
@@ -86,11 +86,35 @@ struct LiveScannerView: UIViewControllerRepresentable {
         ) {
             parent.recognizedText = items.compactMap { item in
 
-                if case .text(let text) = item {
-                    return text.transcript
+                guard case .text(let text) = item else {
+                    return nil
                 }
 
-                return nil
+                let points = [
+                    text.bounds.topLeft,
+                    text.bounds.topRight,
+                    text.bounds.bottomLeft,
+                    text.bounds.bottomRight
+                ]
+
+                let minX = points.map(\.x).min() ?? 0
+                let maxX = points.map(\.x).max() ?? 0
+
+                let minY = points.map(\.y).min() ?? 0
+                let maxY = points.map(\.y).max() ?? 0
+
+                let bounds = CGRect(
+                    x: minX,
+                    y: minY,
+                    width: maxX - minX,
+                    height: maxY - minY
+                )
+
+                return RecognizedTextBlock(
+                    id: text.id,
+                    text: text.transcript,
+                    bounds: bounds
+                )
             }
         }
     }
