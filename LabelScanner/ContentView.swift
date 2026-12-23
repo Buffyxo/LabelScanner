@@ -4,6 +4,10 @@ import VisionKit
 struct ContentView: View {
 
     @State private var recognizedText: [RecognizedTextBlock] = []
+    // MARK: - UI State
+
+    @State private var showExtractedData = true
+    @State private var showOCRDebugging = false
     @State private var showProcessedText = true
 
     private let sorter = SpatialTextSorter()
@@ -51,26 +55,91 @@ struct ContentView: View {
             Text("Label Scanner")
                 .font(.largeTitle)
                 .bold()
-            
-           
-            .font(.caption)
 
             cameraPreview
 
-            extractedDataView
+            ScrollView {
 
-            Text("OCR Debugging")
-                .font(.headline)
+                VStack(spacing: 16) {
 
-            Picker("Text Mode", selection: $showProcessedText) {
-                Text("Raw").tag(false)
-                Text("Processed").tag(true)
+                    extractedDataSection
+
+                    ocrDebuggingSection
+
+                }
+                .padding(.bottom, 16)
             }
-            .pickerStyle(.segmented)
+            .frame(maxHeight: .infinity)
+            .scrollIndicators(.visible)
 
-            recognizedTextView
         }
         .padding()
+    }
+    
+    // MARK: - Collapsible Extracted Data
+
+    private var extractedDataSection: some View {
+
+        GroupBox {
+
+            DisclosureGroup(
+                isExpanded: $showExtractedData
+            ) {
+
+                extractedDataView
+                    .padding(.top, 12)
+
+            } label: {
+
+                Text("Extracted Data")
+                    .font(.headline)
+                    .foregroundStyle(.primary)
+
+            }
+
+        }
+
+    }
+    
+    // MARK: - Collapsible OCR Debugging
+
+    private var ocrDebuggingSection: some View {
+
+        GroupBox {
+
+            DisclosureGroup(
+                isExpanded: $showOCRDebugging
+            ) {
+
+                VStack(alignment: .leading, spacing: 12) {
+
+                    Picker(
+                        "Text Mode",
+                        selection: $showProcessedText
+                    ) {
+
+                        Text("Raw").tag(false)
+
+                        Text("Processed").tag(true)
+
+                    }
+                    .pickerStyle(.segmented)
+
+                    recognizedTextView
+
+                }
+                .padding(.top, 12)
+
+            } label: {
+
+                Text("OCR Debugging")
+                    .font(.headline)
+                    .foregroundStyle(.primary)
+
+            }
+
+        }
+
     }
 
     // Camera Preview
@@ -84,7 +153,7 @@ struct ContentView: View {
                 LiveScannerView(
                     recognizedText: $recognizedText
                 )
-                .frame(height: 300)
+                .frame(height: 240)
                 .clipShape(
                     RoundedRectangle(cornerRadius: 16)
                 )
@@ -97,88 +166,94 @@ struct ContentView: View {
         }
     }
 
-    // Extracted Product Data
+    // MARK: - Extracted Product Data
 
     private var extractedDataView: some View {
-        GroupBox("Extracted Data") {
-            VStack(alignment: .leading, spacing: 12) {
 
-                LabeledContent(
-                    "ITEM NUMBER",
-                    value: itemNumber ?? "Not detected"
-                )
+        VStack(alignment: .leading, spacing: 12) {
 
-                Divider()
+            LabeledContent(
+                "ITEM NUMBER",
+                value: itemNumber ?? "Not detected"
+            )
 
-                LabeledContent(
-                    "DESCRIPTION",
-                    value: productDescription ?? "Not detected"
-                )
+            Divider()
 
-                Divider()
+            LabeledContent(
+                "DESCRIPTION",
+                value: productDescription ?? "Not detected"
+            )
 
-                LabeledContent(
-                    "MIN QTY",
-                    value: minQty.map { String($0) }
-                        ?? "Not detected"
-                )
+            Divider()
 
-                LabeledContent(
-                    "CTN QTY",
-                    value: ctnQty.map { String($0) }
-                        ?? "Not detected"
-                )
+            LabeledContent(
+                "MIN QTY",
+                value: minQty.map { String($0) }
+                    ?? "Not detected"
+            )
 
-                Divider()
+            LabeledContent(
+                "CTN QTY",
+                value: ctnQty.map { String($0) }
+                    ?? "Not detected"
+            )
 
-                LabeledContent(
-                    "PRICE",
-                    value: price.map {
-                        String(format: "%.2f", $0)
-                    } ?? "Not detected"
-                )
-            }
-            .font(.subheadline)
+            Divider()
+
+            LabeledContent(
+                "PRICE",
+                value: price.map {
+                    String(format: "%.2f", $0)
+                } ?? "Not detected"
+            )
+
         }
+        .font(.subheadline)
+
     }
-    // OCR Debugging View
+    
+    // MARK: - OCR Debugging View
 
     private var recognizedTextView: some View {
 
-        ScrollView {
+        LazyVStack(alignment: .leading, spacing: 10) {
 
-            VStack(alignment: .leading, spacing: 10) {
+            ForEach(
+                showProcessedText ? processedText : sortedText
+            ) { block in
 
-                ForEach(showProcessedText ? processedText : sortedText) { block in
+                VStack(alignment: .leading, spacing: 4) {
 
-                    VStack(alignment: .leading, spacing: 4) {
+                    Text(block.text)
+                        .font(.headline)
+                        .textSelection(.enabled)
 
-                        Text(block.text)
-                            .font(.headline)
-
-                        Text(
-                            "X: \(Int(block.bounds.minX)) " +
-                            "Y: \(Int(block.bounds.minY))"
-                        )
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-
-                        Text(
-                            "Width: \(Int(block.width)) " +
-                            "Height: \(Int(block.height))"
-                        )
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    }
-                    .frame(
-                        maxWidth: .infinity,
-                        alignment: .leading
+                    Text(
+                        "X: \(Int(block.bounds.minX)) " +
+                        "Y: \(Int(block.bounds.minY))"
                     )
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
 
-                    Divider()
+                    Text(
+                        "Width: \(Int(block.width)) " +
+                        "Height: \(Int(block.height))"
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
                 }
+                .frame(
+                    maxWidth: .infinity,
+                    alignment: .leading
+                )
+
+                Divider()
+
             }
+
         }
+
     }
 }
 
