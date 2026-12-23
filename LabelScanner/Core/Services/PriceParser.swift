@@ -16,6 +16,20 @@ struct PriceParser {
             with: "",
             options: .regularExpression
         )
+        
+        // MARK: - OCR Decimal Separator Correction
+
+        if value.range(
+            of: #"^\$?\d+:\d{2}$"#,
+            options: .regularExpression
+        ) != nil {
+
+            value = value.replacingOccurrences(
+                of: ":",
+                with: "."
+            )
+
+        }
 
         // MARK: - Prices in cents
 
