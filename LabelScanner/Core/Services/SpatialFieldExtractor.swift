@@ -4,8 +4,67 @@ import CoreGraphics
 struct SpatialFieldExtractor {
 
     private let normalizer = TextNormalizer()
+    private let correctionService = OCRCorrectionService()
 
     // MARK: - Public Extraction Methods
+    
+    func extractItemNumber(
+        from blocks: [RecognizedTextBlock]
+    ) -> String? {
+
+        guard let value = extractTextBelow(
+            anchor: "ITEM NUMBER",
+            until: "DESCRIPTION",
+            from: blocks
+        )
+        ?? extractText(
+            anchor: "ITEM NUMBER",
+            from: blocks
+        ) else {
+            return nil
+        }
+
+        return correctionService.correctItemNumber(value)
+    }
+    
+    func extractPrice(
+        from blocks: [RecognizedTextBlock]
+    ) -> Double? {
+
+        guard let text = extractText(
+            anchor: "PRICE",
+            from: blocks
+        ) else {
+            return nil
+        }
+
+        let cleaned = text
+            .replacingOccurrences(of: "$", with: "")
+            .trimmingCharacters(in: .whitespaces)
+
+        guard let price = Double(cleaned),
+              price.isFinite,
+              price >= 0 else {
+            return nil
+        }
+
+        return price
+    }
+    
+    func extractDescription(
+        from blocks: [RecognizedTextBlock]
+    ) -> String? {
+
+        extractTextBelow(
+            anchor: "DESCRIPTION",
+            until: "MIN QTY",
+            from: blocks
+        )
+        ?? extractText(
+            anchor: "DESCRIPTION",
+            from: blocks
+        )
+    }
 
     func extractMinQty(
         from blocks: [RecognizedTextBlock]
@@ -25,6 +84,139 @@ struct SpatialFieldExtractor {
             anchor: "CTN QTY",
             from: blocks
         )
+    }
+    
+    // MARK: - Generic Text Extraction
+
+    private func extractText(
+        anchor: String,
+        from blocks: [RecognizedTextBlock]
+    ) -> String? {
+
+        // Case 1: Anchor and value in the same block
+
+        for block in blocks {
+
+            let text = normalizer.normalize(block.text)
+
+            if text.hasPrefix(anchor + " ")
+                || text.hasPrefix(anchor + ":") {
+
+                let value = String(
+                    text.dropFirst(anchor.count)
+                )
+                .trimmingCharacters(
+                    in: CharacterSet(charactersIn: ": ")
+                )
+
+                if !value.isEmpty {
+                    return value
+                }
+            }
+        }
+
+        // Case 2: Anchor and value in separate blocks
+
+        guard let anchorBlock = blocks.first(where: {
+            normalizer.normalize($0.text) == anchor
+        }) else {
+            return nil
+        }
+
+        let candidates = blocks.filter { block in
+
+            let isToRight =
+                block.centerX > anchorBlock.bounds.maxX
+
+            let verticalDistance =
+                abs(block.centerY - anchorBlock.centerY)
+
+            let tolerance =
+                max(anchorBlock.height, block.height) * 0.6
+
+            return block.id != anchorBlock.id
+                && isToRight
+                && verticalDistance <= tolerance
+        }
+
+        guard let nearest = candidates.min(by: {
+            distance(from: anchorBlock, to: $0)
+                < distance(from: anchorBlock, to: $1)
+        }) else {
+            return nil
+        }
+
+        let value = normalizer.normalize(nearest.text)
+
+        guard !value.isEmpty else {
+            return nil
+        }
+
+        return value
+    }
+    
+    // MARK: - Vertical Text Extraction
+
+    private func extractTextBelow(
+        anchor: String,
+        until nextAnchor: String,
+        from blocks: [RecognizedTextBlock]
+    ) -> String? {
+
+        // Locate the starting heading
+        guard let anchorBlock = blocks.first(where: {
+            normalizer.normalize($0.text) == anchor
+        }) else {
+            return nil
+        }
+
+        // Locate the ending heading
+        guard let nextAnchorBlock = blocks.first(where: {
+            normalizer.normalize($0.text) == nextAnchor
+        }) else {
+            return nil
+        }
+
+        // Determine the coordinate direction
+        let yIncreasesDownward =
+            nextAnchorBlock.centerY > anchorBlock.centerY
+
+        // Find text between the two headings
+        let candidates = blocks.filter { block in
+
+            guard block.id != anchorBlock.id,
+                  block.id != nextAnchorBlock.id else {
+                return false
+            }
+
+            if yIncreasesDownward {
+                return block.centerY > anchorBlock.centerY
+                    && block.centerY < nextAnchorBlock.centerY
+            } else {
+                return block.centerY < anchorBlock.centerY
+                    && block.centerY > nextAnchorBlock.centerY
+            }
+        }
+
+        // Sort candidates from top to bottom
+        let sorted = candidates.sorted { first, second in
+
+            if first.centerY == second.centerY {
+                return first.centerX < second.centerX
+            }
+
+            return yIncreasesDownward
+                ? first.centerY < second.centerY
+                : first.centerY > second.centerY
+        }
+
+        // Combine recognised text
+        let value = sorted
+            .map { normalizer.normalize($0.text) }
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+
+        return value.isEmpty ? nil : value
     }
 
     // MARK: - Hybrid Extraction

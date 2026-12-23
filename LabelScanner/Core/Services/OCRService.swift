@@ -13,6 +13,7 @@ final class OCRService {
 
         request.recognitionLevel = .accurate
         request.recognitionLanguages = ["en-US"]
+        request.automaticallyDetectsLanguage = false
         request.usesLanguageCorrection = false
 
         let handler = VNImageRequestHandler(

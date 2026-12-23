@@ -14,6 +14,18 @@ struct ContentView: View {
     private var sortedText: [RecognizedTextBlock] {
         sorter.sort(recognizedText)
     }
+    
+    private var processedText: [RecognizedTextBlock] {
+        splitter.split(recognizedText)
+    }
+    
+    private var itemNumber: String? {
+        extractor.extractItemNumber(from: processedText)
+    }
+
+    private var productDescription: String? {
+        extractor.extractDescription(from: processedText)
+    }
 
     private var minQty: Int? {
         extractor.extractMinQty(from: processedText)
@@ -22,10 +34,12 @@ struct ContentView: View {
     private var ctnQty: Int? {
         extractor.extractCtnQty(from: processedText)
     }
-    
-    private var processedText: [RecognizedTextBlock] {
-        splitter.split(recognizedText)
+
+    private var price: Double? {
+        extractor.extractPrice(from: processedText)
     }
+    
+    
 
     // MARK: - Main View
 
@@ -37,11 +51,7 @@ struct ContentView: View {
                 .font(.largeTitle)
                 .bold()
             
-            Text(
-                DataScannerViewController
-                    .supportedTextRecognitionLanguages
-                    .joined(separator: ", ")
-            )
+           
             .font(.caption)
 
             cameraPreview
@@ -83,26 +93,47 @@ struct ContentView: View {
     // Extracted Product Data
 
     private var extractedDataView: some View {
-
         GroupBox("Extracted Data") {
-
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 12) {
 
                 LabeledContent(
-                    "Min Qty",
+                    "ITEM NUMBER",
+                    value: itemNumber ?? "Not detected"
+                )
+
+                Divider()
+
+                LabeledContent(
+                    "DESCRIPTION",
+                    value: productDescription ?? "Not detected"
+                )
+
+                Divider()
+
+                LabeledContent(
+                    "MIN QTY",
                     value: minQty.map { String($0) }
                         ?? "Not detected"
                 )
 
                 LabeledContent(
-                    "Ctn Qty",
+                    "CTN QTY",
                     value: ctnQty.map { String($0) }
                         ?? "Not detected"
                 )
+
+                Divider()
+
+                LabeledContent(
+                    "PRICE",
+                    value: price.map {
+                        String(format: "%.2f", $0)
+                    } ?? "Not detected"
+                )
             }
+            .font(.subheadline)
         }
     }
-
     // OCR Debugging View
 
     private var recognizedTextView: some View {
