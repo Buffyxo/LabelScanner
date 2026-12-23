@@ -6,8 +6,10 @@ struct ContentView: View {
     @State private var recognizedText: [RecognizedTextBlock] = []
     @State private var processedText: [RecognizedTextBlock] = []
     @State private var scannedProduct = ScannedProduct()
-
-    private let aggregator = ScanAggregationService()
+    @State private var aggregator = ScanAggregationService()
+    @State private var isOCRFrozen = false
+    @State private var frozenRawText: [RecognizedTextBlock] = []
+    @State private var frozenProcessedText: [RecognizedTextBlock] = []
     
     // MARK: - UI State
 
@@ -20,6 +22,22 @@ struct ContentView: View {
     private let splitter = TextBlockSplitter()
 
     // MARK: - Computed Properties
+    
+    private var displayedOCRText: [RecognizedTextBlock] {
+
+        if isOCRFrozen {
+
+            return showProcessedText
+                ? frozenProcessedText
+                : frozenRawText
+
+        }
+
+        return showProcessedText
+            ? processedText
+            : sortedText
+
+    }
     
     private var sortedText: [RecognizedTextBlock] {
         sorter.sort(recognizedText)
@@ -65,7 +83,7 @@ struct ContentView: View {
 
                     Text(
                         scannedProduct.isComplete
-                            ? "Scan Complete"
+                            ? "All Fields Detected"
                             : "Scanning..."
                     )
                     .font(.headline)
@@ -90,7 +108,15 @@ struct ContentView: View {
             
             Button {
 
+                aggregator.reset()
+
                 scannedProduct = ScannedProduct()
+
+                isOCRFrozen = false
+
+                frozenRawText.removeAll()
+
+                frozenProcessedText.removeAll()
 
             } label: {
 
@@ -121,6 +147,9 @@ struct ContentView: View {
         .padding()
         .onChange(of: recognizedText) { _, _ in
             processRecognizedText()
+        }
+        .onAppear {
+            testObservation()
         }
     }
     
@@ -172,6 +201,42 @@ struct ContentView: View {
 
                     }
                     .pickerStyle(.segmented)
+
+                    Button {
+
+                        toggleOCRFreeze()
+
+                    } label: {
+
+                        Label(
+                            isOCRFrozen
+                                ? "Resume Live OCR"
+                                : "Freeze OCR",
+                            systemImage: isOCRFrozen
+                                ? "play.circle"
+                                : "pause.circle"
+                        )
+                        .frame(maxWidth: .infinity)
+
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(isOCRFrozen ? .orange : .blue)
+
+                    HStack {
+
+                        Circle()
+                            .fill(isOCRFrozen ? Color.orange : Color.green)
+                            .frame(width: 8, height: 8)
+
+                        Text(
+                            isOCRFrozen
+                                ? "OCR Snapshot Frozen"
+                                : "Live OCR"
+                        )
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+
+                    }
 
                     recognizedTextView
 
@@ -261,6 +326,32 @@ struct ContentView: View {
     }
     
     // MARK: - OCR Processing
+    
+    private func toggleOCRFreeze() {
+
+        if isOCRFrozen {
+
+            isOCRFrozen = false
+
+            frozenRawText.removeAll()
+
+            frozenProcessedText.removeAll()
+
+        } else {
+
+            let snapshot = recognizedText
+
+            frozenRawText = sorter.sort(snapshot)
+
+            frozenProcessedText = sorter.sort(
+                splitter.split(snapshot)
+            )
+
+            isOCRFrozen = true
+
+        }
+
+    }
 
     private func processRecognizedText() {
 
@@ -268,26 +359,26 @@ struct ContentView: View {
 
         processedText = sorter.sort(splitBlocks)
 
-        let incoming = ScannedProduct(
-
-            itemNumber:
-                extractor.extractItemNumber(from: processedText),
-
-            description:
-                extractor.extractDescription(from: processedText),
-
-            minQty:
-                extractor.extractMinQty(from: processedText),
-
-            ctnQty:
-                extractor.extractCtnQty(from: processedText),
-
-            price:
-                extractor.extractPrice(from: processedText)
-
+        let incoming = extractor.extractProduct(
+            from: processedText
         )
+        
+        print("""
+        ======== AGGREGATION DEBUG ========
+
+        INCOMING:
+        MIN QTY: \(String(describing: incoming.minQty))
+        CTN QTY: \(String(describing: incoming.ctnQty))
+
+        CURRENT:
+        MIN QTY: \(String(describing: scannedProduct.minQty))
+        CTN QTY: \(String(describing: scannedProduct.ctnQty))
+
+        ===================================
+        """)
 
         // Reject a different recognised product.
+
         if let currentID = scannedProduct.itemNumber,
            let incomingID = incoming.itemNumber,
            currentID != incomingID {
@@ -297,7 +388,6 @@ struct ContentView: View {
         }
 
         scannedProduct = aggregator.merge(
-            current: scannedProduct,
             incoming: incoming
         )
 
@@ -309,9 +399,7 @@ struct ContentView: View {
 
         LazyVStack(alignment: .leading, spacing: 10) {
 
-            ForEach(
-                showProcessedText ? processedText : sortedText
-            ) { block in
+            ForEach(displayedOCRText) { block in
 
                 VStack(alignment: .leading, spacing: 4) {
 
@@ -330,6 +418,17 @@ struct ContentView: View {
                         "Width: \(Int(block.width)) " +
                         "Height: \(Int(block.height))"
                     )
+                    
+                    Text(
+                        "Angle: " +
+                        String(
+                            format: "%.2f°",
+                            Double(block.angleDegrees)
+                        )
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
@@ -346,6 +445,24 @@ struct ContentView: View {
         }
 
     }
+    
+    private func testObservation() {
+
+        var observation = FieldObservation<Int>()
+
+        observation.observe(12)
+        observation.observe(6)
+        observation.observe(6)
+        observation.observe(6)
+
+        print("Best value:", observation.bestValue as Any)
+
+        print("Total:", observation.totalObservations)
+
+        print("Agreement:", observation.agreement)
+
+    }
+    
 }
 
 #Preview {

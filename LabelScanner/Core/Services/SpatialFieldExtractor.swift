@@ -7,7 +7,74 @@ struct SpatialFieldExtractor {
     private let correctionService = OCRCorrectionService()
     private let priceParser = PriceParser()
     
+    private let numericalFields: [ProductField] = [
+        .minQty,
+        .ctnQty,
+        .price
+    ]
+    
     // MARK: - Public Extraction Methods
+    
+    func extractProduct(
+        from blocks: [RecognizedTextBlock]
+    ) -> ScannedProduct {
+
+        let matches = extractNumericalMatches(
+            from: blocks
+        )
+
+        let assignedIDs = Set(
+            matches.values.flatMap {
+                $0.sourceBlockIDs
+            }
+        )
+
+        // Preserve headings for vertical boundary detection,
+        // even when a heading also contains its value.
+
+        let descriptionBlocks = blocks.filter { block in
+
+            if !assignedIDs.contains(block.id) {
+                return true
+            }
+
+            return numericalFields.contains { field in
+
+                containsAnchor(
+                    field.rawValue,
+                    in: block.text
+                )
+
+            }
+
+        }
+
+        return ScannedProduct(
+
+            itemNumber:
+                extractItemNumber(from: blocks),
+
+            description:
+                extractDescription(from: descriptionBlocks),
+
+            minQty:
+                matches[.minQty].flatMap {
+                    Int($0.value)
+                },
+
+            ctnQty:
+                matches[.ctnQty].flatMap {
+                    Int($0.value)
+                },
+
+            price:
+                matches[.price].flatMap {
+                    priceParser.parse($0.value)
+                }
+
+        )
+
+    }
     
     func extractItemNumber(
         from blocks: [RecognizedTextBlock]
@@ -315,6 +382,80 @@ struct SpatialFieldExtractor {
         return value
     }
     
+    // MARK: - Inline Field Matching
+
+    private func extractInlineMatch(
+        for field: ProductField,
+        from block: RecognizedTextBlock
+    ) -> FieldMatch? {
+
+        let text = normalizer.normalize(block.text)
+
+        guard text.hasPrefix(field.rawValue) else {
+            return nil
+        }
+
+        var value = String(
+            text.dropFirst(field.rawValue.count)
+        )
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        // Remove heading separators and dotted guides.
+        value = value.replacingOccurrences(
+            of: #"^(?:[:\s]+|\.+(?=\.)|\.(?=\s))+"#,
+            with: "",
+            options: .regularExpression
+        )
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        guard !value.isEmpty else {
+            return nil
+        }
+
+        guard isValidNumericalValue(
+            value,
+            for: field
+        ) else {
+            return nil
+        }
+
+        return FieldMatch(
+            field: field,
+            value: value,
+            sourceBlockIDs: [block.id]
+        )
+
+    }
+    
+    // MARK: - Numerical Field Validation
+
+    private func isValidNumericalValue(
+        _ value: String,
+        for field: ProductField
+    ) -> Bool {
+
+        switch field {
+
+        case .minQty, .ctnQty:
+
+            guard let quantity = Int(value) else {
+                return false
+            }
+
+            return quantity > 0
+
+        case .price:
+
+            return priceParser.parse(value) != nil
+
+        default:
+
+            return false
+
+        }
+
+    }
+    
     // MARK: - Anchor Matching
 
     private func containsAnchor(
@@ -334,6 +475,184 @@ struct SpatialFieldExtractor {
             options: .regularExpression
         ) != nil
     }
+    
+    private func findAnchor(
+        for field: ProductField,
+        in blocks: [RecognizedTextBlock]
+    ) -> RecognizedTextBlock? {
+
+        blocks.first { block in
+
+            let text = normalizer.normalize(block.text)
+
+            return text == field.rawValue
+                || text.hasPrefix(field.rawValue + " ")
+                || text.hasPrefix(field.rawValue + ":")
+                || text.hasPrefix(field.rawValue + ".")
+
+        }
+
+    }
+    
+    // MARK: - Spatial Field Matching
+
+    private func extractSpatialMatch(
+        for field: ProductField,
+        anchor: RecognizedTextBlock,
+        anchors: [ProductField: RecognizedTextBlock],
+        from blocks: [RecognizedTextBlock],
+        excluding assignedIDs: Set<UUID>
+    ) -> FieldMatch? {
+
+        let candidates = blocks.filter { block in
+
+            guard block.id != anchor.id,
+                  !assignedIDs.contains(block.id) else {
+
+                return false
+            }
+
+            let text = normalizer.normalize(block.text)
+
+            let verticalDistance = rowDistance(
+                from: anchor,
+                to: block
+            )
+
+            let tolerance = rowTolerance(
+                for: anchor,
+                candidate: block
+            )
+
+            let isToRight = isRightOfAnchor(
+                block,
+                anchor: anchor
+            )
+
+            let closestField = closestNumericalField(
+                to: block,
+                anchors: anchors
+            )
+
+            let isValid = isValidNumericalValue(
+                text,
+                for: field
+            )
+
+            // Orientation-aware debugging
+
+            if isValid {
+
+                print("""
+                -------- SPATIAL DEBUG --------
+                Field: \(field.rawValue)
+                Candidate: \(text)
+                Row distance: \(verticalDistance)
+                Tolerance: \(tolerance)
+                Is to right: \(isToRight)
+                Closest field: \(closestField?.rawValue ?? "NONE")
+                Within tolerance: \(verticalDistance <= tolerance)
+                -------------------------------
+                """)
+            }
+
+            return isToRight
+                && verticalDistance <= tolerance
+                && closestField == field
+                && isValid
+        }
+
+        guard let nearest = candidates.min(by: {
+
+            rowDistance(
+                from: anchor,
+                to: $0
+            )
+            <
+            rowDistance(
+                from: anchor,
+                to: $1
+            )
+
+        }) else {
+
+            return nil
+        }
+
+        return FieldMatch(
+            field: field,
+            value: normalizer.normalize(nearest.text),
+            sourceBlockIDs: [nearest.id]
+        )
+    }
+    
+    // MARK: - Spatial Position Validation
+
+    private func isRightOfAnchor(
+        _ block: RecognizedTextBlock,
+        anchor: RecognizedTextBlock
+    ) -> Bool {
+
+        anchor.geometry.horizontalOffset(
+            to: block.geometry.center
+        ) > 0
+    }
+    
+    private func rowDistance(
+        from anchor: RecognizedTextBlock,
+        to candidate: RecognizedTextBlock
+    ) -> CGFloat {
+
+        abs(
+            anchor.geometry.verticalOffset(
+                to: candidate.geometry.center
+            )
+        )
+    }
+
+    private func rowTolerance(
+        for anchor: RecognizedTextBlock,
+        candidate: RecognizedTextBlock
+    ) -> CGFloat {
+
+        max(
+            anchor.geometry.orientedHeight,
+            candidate.geometry.orientedHeight
+        ) * 0.8
+    }
+    
+    // MARK: - Numerical Row Ownership
+
+    private func closestNumericalField(
+        to block: RecognizedTextBlock,
+        anchors: [ProductField: RecognizedTextBlock]
+    ) -> ProductField? {
+
+        let candidates = anchors.filter { entry in
+
+            let anchor = entry.value
+
+            return block.id != anchor.id
+                && isRightOfAnchor(
+                    block,
+                    anchor: anchor
+                )
+        }
+
+        return candidates.min { first, second in
+
+            rowDistance(
+                from: first.value,
+                to: block
+            )
+            <
+            rowDistance(
+                from: second.value,
+                to: block
+            )
+
+        }?.key
+    }
 
     // MARK: - Distance Calculation
 
@@ -346,6 +665,96 @@ struct SpatialFieldExtractor {
         let dy = candidate.centerY - anchor.centerY
 
         return sqrt(dx * dx + dy * dy)
+    }
+    
+    // MARK: - Numerical Field Extraction
+
+    private func extractNumericalMatches(
+        from blocks: [RecognizedTextBlock]
+    ) -> [ProductField: FieldMatch] {
+
+        var anchors: [ProductField: RecognizedTextBlock] = [:]
+
+        var matches: [ProductField: FieldMatch] = [:]
+
+        var assignedIDs: Set<UUID> = []
+
+        // Locate all numerical headings first.
+
+        for field in numericalFields {
+
+            if let anchor = findAnchor(
+                for: field,
+                in: blocks
+            ) {
+                anchors[field] = anchor
+            }
+
+        }
+        
+        if let priceAnchor = anchors[.price] {
+
+            print("PRICE ANCHOR FOUND: \(priceAnchor.text)")
+
+        } else {
+
+            print("PRICE ANCHOR NOT FOUND")
+
+        }
+
+        // Extract inline values first.
+
+        for field in numericalFields {
+
+            guard let anchor = anchors[field],
+                  !assignedIDs.contains(anchor.id) else {
+                continue
+            }
+
+            if let match = extractInlineMatch(
+                for: field,
+                from: anchor
+            ) {
+
+                matches[field] = match
+
+                assignedIDs.formUnion(
+                    match.sourceBlockIDs
+                )
+
+            }
+
+        }
+
+        // Extract remaining spatial values.
+
+        for field in numericalFields {
+
+            guard matches[field] == nil,
+                  let anchor = anchors[field] else {
+                continue
+            }
+
+            if let match = extractSpatialMatch(
+                for: field,
+                anchor: anchor,
+                anchors: anchors,
+                from: blocks,
+                excluding: assignedIDs
+            ) {
+
+                matches[field] = match
+
+                assignedIDs.formUnion(
+                    match.sourceBlockIDs
+                )
+
+            }
+
+        }
+
+        return matches
+
     }
     
     // MARK: - Description Cleaning

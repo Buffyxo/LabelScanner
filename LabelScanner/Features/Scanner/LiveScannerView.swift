@@ -81,39 +81,36 @@ struct LiveScannerView: UIViewControllerRepresentable {
             updateText(from: allItems)
         }
 
+        
         private func updateText(
             from items: [RecognizedItem]
         ) {
+
             parent.recognizedText = items.compactMap { item in
 
                 guard case .text(let text) = item else {
+
                     return nil
                 }
 
-                let points = [
-                    text.bounds.topLeft,
-                    text.bounds.topRight,
-                    text.bounds.bottomLeft,
-                    text.bounds.bottomRight
-                ]
+                let geometry = TextGeometry(
 
-                let minX = points.map(\.x).min() ?? 0
-                let maxX = points.map(\.x).max() ?? 0
+                    topLeft: text.bounds.topLeft,
 
-                let minY = points.map(\.y).min() ?? 0
-                let maxY = points.map(\.y).max() ?? 0
+                    topRight: text.bounds.topRight,
 
-                let bounds = CGRect(
-                    x: minX,
-                    y: minY,
-                    width: maxX - minX,
-                    height: maxY - minY
+                    bottomLeft: text.bounds.bottomLeft,
+
+                    bottomRight: text.bounds.bottomRight
                 )
 
                 return RecognizedTextBlock(
+
                     id: text.id,
+
                     text: text.transcript,
-                    bounds: bounds
+
+                    geometry: geometry
                 )
             }
         }

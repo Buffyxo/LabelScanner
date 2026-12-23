@@ -8,6 +8,7 @@ struct TextBlockSplitter {
     ) -> [RecognizedTextBlock] {
 
         blocks.flatMap { block in
+
             splitBlock(block)
         }
     }
@@ -19,34 +20,42 @@ struct TextBlockSplitter {
         let lines = block.text
             .components(separatedBy: .newlines)
             .map {
-                $0.trimmingCharacters(in: .whitespaces)
+
+                $0.trimmingCharacters(
+                    in: .whitespaces
+                )
             }
 
         guard lines.count > 1 else {
+
             return [block]
         }
 
-        let lineHeight = block.bounds.height
-            / CGFloat(lines.count)
+        let lineCount = CGFloat(lines.count)
 
         return lines.enumerated().compactMap { index, line in
 
             guard !line.isEmpty else {
+
                 return nil
             }
 
-            let bounds = CGRect(
-                x: block.bounds.minX,
-                y: block.bounds.minY
-                    + CGFloat(index) * lineHeight,
-                width: block.bounds.width,
-                height: lineHeight
+            let start = CGFloat(index) / lineCount
+
+            let end = CGFloat(index + 1) / lineCount
+
+            let geometry = block.geometry.slice(
+                from: start,
+                to: end
             )
 
             return RecognizedTextBlock(
+
                 id: UUID(),
+
                 text: line,
-                bounds: bounds
+
+                geometry: geometry
             )
         }
     }
