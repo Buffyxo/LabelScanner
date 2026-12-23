@@ -47,7 +47,7 @@ struct PriceParser {
             value.removeFirst()
         }
 
-        let dollarPattern = #"^(?:\d+(?:\.\d{1,2})?|\.\d{1,2})$"#
+        let dollarPattern = #"^(?:\d+\.\d{1,2}|\.\d{1,2})$"#
 
         guard value.range(
             of: dollarPattern,
