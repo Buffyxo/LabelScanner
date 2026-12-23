@@ -5,7 +5,8 @@ struct SpatialFieldExtractor {
 
     private let normalizer = TextNormalizer()
     private let correctionService = OCRCorrectionService()
-
+    private let priceParser = PriceParser()
+    
     // MARK: - Public Extraction Methods
     
     func extractItemNumber(
@@ -31,39 +32,37 @@ struct SpatialFieldExtractor {
         from blocks: [RecognizedTextBlock]
     ) -> Double? {
 
-        guard let text = extractText(
+        guard let value = extractText(
             anchor: "PRICE",
             from: blocks
         ) else {
             return nil
         }
 
-        let cleaned = text
-            .replacingOccurrences(of: "$", with: "")
-            .trimmingCharacters(in: .whitespaces)
-
-        guard let price = Double(cleaned),
-              price.isFinite,
-              price >= 0 else {
-            return nil
-        }
-
-        return price
+        return priceParser.parse(value)
     }
     
     func extractDescription(
         from blocks: [RecognizedTextBlock]
     ) -> String? {
 
-        extractTextBelow(
-            anchor: "DESCRIPTION",
-            until: "MIN QTY",
-            from: blocks
-        )
-        ?? extractText(
-            anchor: "DESCRIPTION",
-            from: blocks
-        )
+        guard let value =
+            extractTextBelow(
+                anchor: "DESCRIPTION",
+                until: "MIN QTY",
+                from: blocks
+            )
+            ?? extractText(
+                anchor: "DESCRIPTION",
+                from: blocks
+            )
+        else {
+            return nil
+        }
+
+        let cleaned = cleanDescription(value)
+
+        return cleaned.isEmpty ? nil : cleaned
     }
 
     func extractMinQty(
@@ -347,6 +346,38 @@ struct SpatialFieldExtractor {
         let dy = candidate.centerY - anchor.centerY
 
         return sqrt(dx * dx + dy * dy)
+    }
+    
+    // MARK: - Description Cleaning
+
+    private func cleanDescription(_ text: String) -> String {
+
+        var cleaned = text
+
+        // Remove repeated dots from printed writing guides.
+        cleaned = cleaned.replacingOccurrences(
+            of: #"\.{2,}"#,
+            with: " ",
+            options: .regularExpression
+        )
+
+        // Remove standalone dots and dots after letters.
+        cleaned = cleaned.replacingOccurrences(
+            of: #"(?<=[A-Za-z])\.(?=\s|$)|(?<!\S)\.(?!\S)"#,
+            with: "",
+            options: .regularExpression
+        )
+
+        // Normalize repeated whitespace.
+        cleaned = cleaned.replacingOccurrences(
+            of: #"\s+"#,
+            with: " ",
+            options: .regularExpression
+        )
+
+        return cleaned.trimmingCharacters(
+            in: .whitespacesAndNewlines
+        )
     }
 
     // MARK: - Regex Helper
