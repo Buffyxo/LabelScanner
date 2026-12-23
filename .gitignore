@@ -1,0 +1,41 @@
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# Xcode user-specific settings
+xcuserdata/
+*.xcuserstate
+*.xccheckout
+*.xcscmblueprint
+
+# Build artifacts
+build/
+DerivedData/
+*.ipa
+*.dSYM
+*.dSYM.zip
+*.xcarchive
+
+# Swift Package Manager
+.build/
+.swiftpm/
+
+# Signing certificates and private keys
+*.p12
+*.p8
+*.mobileprovision
+*.provisionprofile
+*.key
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+
+# Code coverage
+*.profraw
+*.profdata
+
+# Private product label samples
+PrivateSamples/
