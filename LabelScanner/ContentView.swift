@@ -4,6 +4,7 @@ import VisionKit
 struct ContentView: View {
 
     @State private var recognizedText: [RecognizedTextBlock] = []
+    @State private var showProcessedText = true
 
     private let sorter = SpatialTextSorter()
     private let extractor = SpatialFieldExtractor()
@@ -16,7 +17,7 @@ struct ContentView: View {
     }
     
     private var processedText: [RecognizedTextBlock] {
-        splitter.split(recognizedText)
+        sorter.sort(splitter.split(recognizedText))
     }
     
     private var itemNumber: String? {
@@ -58,8 +59,14 @@ struct ContentView: View {
 
             extractedDataView
 
-            Text("Recognised Text")
+            Text("OCR Debugging")
                 .font(.headline)
+
+            Picker("Text Mode", selection: $showProcessedText) {
+                Text("Raw").tag(false)
+                Text("Processed").tag(true)
+            }
+            .pickerStyle(.segmented)
 
             recognizedTextView
         }
@@ -142,7 +149,7 @@ struct ContentView: View {
 
             VStack(alignment: .leading, spacing: 10) {
 
-                ForEach(sortedText) { block in
+                ForEach(showProcessedText ? processedText : sortedText) { block in
 
                     VStack(alignment: .leading, spacing: 4) {
 
