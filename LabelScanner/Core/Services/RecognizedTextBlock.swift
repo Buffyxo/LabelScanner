@@ -1,7 +1,7 @@
 import Foundation
 import CoreGraphics
 
-struct RecognizedTextBlock: Identifiable {
+struct RecognizedTextBlock: Identifiable, Equatable {
 
     let id: UUID
     let text: String

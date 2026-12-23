@@ -4,6 +4,11 @@ import VisionKit
 struct ContentView: View {
 
     @State private var recognizedText: [RecognizedTextBlock] = []
+    @State private var processedText: [RecognizedTextBlock] = []
+    @State private var scannedProduct = ScannedProduct()
+
+    private let aggregator = ScanAggregationService()
+    
     // MARK: - UI State
 
     @State private var showExtractedData = true
@@ -15,33 +20,29 @@ struct ContentView: View {
     private let splitter = TextBlockSplitter()
 
     // MARK: - Computed Properties
-
+    
     private var sortedText: [RecognizedTextBlock] {
         sorter.sort(recognizedText)
     }
-    
-    private var processedText: [RecognizedTextBlock] {
-        sorter.sort(splitter.split(recognizedText))
-    }
-    
+
     private var itemNumber: String? {
-        extractor.extractItemNumber(from: processedText)
+        scannedProduct.itemNumber
     }
 
     private var productDescription: String? {
-        extractor.extractDescription(from: processedText)
+        scannedProduct.description
     }
 
     private var minQty: Int? {
-        extractor.extractMinQty(from: processedText)
+        scannedProduct.minQty
     }
 
     private var ctnQty: Int? {
-        extractor.extractCtnQty(from: processedText)
+        scannedProduct.ctnQty
     }
 
     private var price: Double? {
-        extractor.extractPrice(from: processedText)
+        scannedProduct.price
     }
     
     
@@ -57,6 +58,50 @@ struct ContentView: View {
                 .bold()
 
             cameraPreview
+            
+            VStack(alignment: .leading, spacing: 6) {
+
+                HStack {
+
+                    Text(
+                        scannedProduct.isComplete
+                            ? "Scan Complete"
+                            : "Scanning..."
+                    )
+                    .font(.headline)
+
+                    Spacer()
+
+                    Text(
+                        "\(scannedProduct.detectedFieldCount)/5"
+                    )
+                    .font(.caption)
+
+                }
+
+                ProgressView(value: scannedProduct.progress)
+                    .tint(
+                        scannedProduct.isComplete
+                            ? .green
+                            : .blue
+                    )
+
+            }
+            
+            Button {
+
+                scannedProduct = ScannedProduct()
+
+            } label: {
+
+                Label(
+                    "Reset Scan",
+                    systemImage: "arrow.counterclockwise"
+                )
+                .frame(maxWidth: .infinity)
+
+            }
+            .buttonStyle(.bordered)
 
             ScrollView {
 
@@ -74,6 +119,9 @@ struct ContentView: View {
 
         }
         .padding()
+        .onChange(of: recognizedText) { _, _ in
+            processRecognizedText()
+        }
     }
     
     // MARK: - Collapsible Extracted Data
@@ -209,6 +257,49 @@ struct ContentView: View {
 
         }
         .font(.subheadline)
+
+    }
+    
+    // MARK: - OCR Processing
+
+    private func processRecognizedText() {
+
+        let splitBlocks = splitter.split(recognizedText)
+
+        processedText = sorter.sort(splitBlocks)
+
+        let incoming = ScannedProduct(
+
+            itemNumber:
+                extractor.extractItemNumber(from: processedText),
+
+            description:
+                extractor.extractDescription(from: processedText),
+
+            minQty:
+                extractor.extractMinQty(from: processedText),
+
+            ctnQty:
+                extractor.extractCtnQty(from: processedText),
+
+            price:
+                extractor.extractPrice(from: processedText)
+
+        )
+
+        // Reject a different recognised product.
+        if let currentID = scannedProduct.itemNumber,
+           let incomingID = incoming.itemNumber,
+           currentID != incomingID {
+
+            return
+
+        }
+
+        scannedProduct = aggregator.merge(
+            current: scannedProduct,
+            incoming: incoming
+        )
 
     }
     

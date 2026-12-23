@@ -118,7 +118,7 @@ struct SpatialFieldExtractor {
         // Case 2: Anchor and value in separate blocks
 
         guard let anchorBlock = blocks.first(where: {
-            normalizer.normalize($0.text) == anchor
+            containsAnchor(anchor, in: $0.text)
         }) else {
             return nil
         }
@@ -172,7 +172,7 @@ struct SpatialFieldExtractor {
 
         // Locate the ending heading
         guard let nextAnchorBlock = blocks.first(where: {
-            normalizer.normalize($0.text) == nextAnchor
+            containsAnchor(nextAnchor, in: $0.text)
         }) else {
             return nil
         }
@@ -314,6 +314,26 @@ struct SpatialFieldExtractor {
         }
 
         return value
+    }
+    
+    // MARK: - Anchor Matching
+
+    private func containsAnchor(
+        _ anchor: String,
+        in text: String
+    ) -> Bool {
+
+        let normalized = normalizer.normalize(text)
+
+        let escapedAnchor =
+            NSRegularExpression.escapedPattern(for: anchor)
+
+        let pattern = "\\b\(escapedAnchor)\\b"
+
+        return normalized.range(
+            of: pattern,
+            options: .regularExpression
+        ) != nil
     }
 
     // MARK: - Distance Calculation
