@@ -10,6 +10,11 @@ struct ContentView: View {
     @State private var isOCRFrozen = false
     @State private var frozenRawText: [RecognizedTextBlock] = []
     @State private var frozenProcessedText: [RecognizedTextBlock] = []
+    @StateObject private var scannerController = ScannerController()
+    @State private var isCapturingPhoto = false
+    @State private var capturedPhoto: UIImage?
+    @State private var staticOCRResults: [String] = []
+    @State private var captureStatus = "Ready to capture"
     
     // MARK: - UI State
 
@@ -20,6 +25,7 @@ struct ContentView: View {
     private let sorter = SpatialTextSorter()
     private let extractor = SpatialFieldExtractor()
     private let splitter = TextBlockSplitter()
+    private let ocrService = OCRService()
 
     // MARK: - Computed Properties
     
@@ -77,6 +83,27 @@ struct ContentView: View {
 
             cameraPreview
             
+            Button {
+
+                Task {
+
+                    await captureAndRecognize()
+                }
+
+            } label: {
+
+                Label(
+                    isCapturingPhoto
+                        ? "Recognizing..."
+                        : "Capture & Recognize",
+
+                    systemImage: "camera"
+                )
+                .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .disabled(isCapturingPhoto)
+            
             VStack(alignment: .leading, spacing: 6) {
 
                 HStack {
@@ -133,10 +160,11 @@ struct ContentView: View {
 
                 VStack(spacing: 16) {
 
+                    staticOCRDebuggingSection
+
                     extractedDataSection
 
                     ocrDebuggingSection
-
                 }
                 .padding(.bottom, 16)
             }
@@ -264,7 +292,8 @@ struct ContentView: View {
                 DataScannerViewController.isAvailable {
 
                 LiveScannerView(
-                    recognizedText: $recognizedText
+                    recognizedText: $recognizedText,
+                    scannerController: scannerController
                 )
                 .frame(height: 240)
                 .clipShape(
@@ -325,7 +354,129 @@ struct ContentView: View {
 
     }
     
+    // MARK: - Static OCR Debugging
+    
+    private var staticOCRDebuggingSection: some View {
+
+        GroupBox("Static OCR Debugging") {
+
+            VStack(alignment: .leading, spacing: 12) {
+
+                Text(captureStatus)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+
+                if isCapturingPhoto {
+
+                    ProgressView()
+                }
+
+                if let image = capturedPhoto {
+
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(maxHeight: 250)
+                        .clipShape(
+                            RoundedRectangle(cornerRadius: 12)
+                        )
+                }
+
+                Divider()
+
+                Text("Recognized Text")
+                    .font(.headline)
+
+                if staticOCRResults.isEmpty {
+
+                    Text("No results available")
+                        .foregroundStyle(.secondary)
+
+                } else {
+
+                    ForEach(
+                        staticOCRResults.indices,
+                        id: \.self
+                    ) { index in
+
+                        Text(staticOCRResults[index])
+                            .font(.subheadline)
+                            .textSelection(.enabled)
+                    }
+                }
+            }
+            .frame(
+                maxWidth: .infinity,
+                alignment: .leading
+            )
+        }
+    }
+
+    
     // MARK: - OCR Processing
+    
+    @MainActor
+    private func captureAndRecognize() async {
+
+        guard !isCapturingPhoto else {
+            return
+        }
+
+        isCapturingPhoto = true
+
+        capturedPhoto = nil
+        staticOCRResults = []
+
+        captureStatus = "Capturing photo..."
+
+        print("[CAPTURE] Capture requested")
+
+        defer {
+            isCapturingPhoto = false
+        }
+
+        do {
+
+            let image = try await scannerController.capturePhoto()
+
+            capturedPhoto = image
+
+            captureStatus = "Photo captured. Recognizing text..."
+
+            print("[CAPTURE] Photo captured successfully")
+            print("[CAPTURE] Image size: \(image.size)")
+
+            let results = try await Task.detached(
+                priority: .userInitiated
+            ) {
+
+                try OCRService().recognizeText(in: image)
+
+            }.value
+
+            staticOCRResults = results
+
+            captureStatus = results.isEmpty
+                ? "No text recognized"
+                : "Recognized \(results.count) text blocks"
+
+            print("""
+            ======== STATIC OCR RESULTS ========
+
+            \(results.joined(separator: "\n"))
+
+            ====================================
+            """)
+
+        } catch {
+
+            captureStatus = "Failed: \(error.localizedDescription)"
+
+            print("[CAPTURE] Error: \(error)")
+        }
+    }
+
+
     
     private func toggleOCRFreeze() {
 
@@ -353,24 +504,35 @@ struct ContentView: View {
 
     }
 
+    
     private func processRecognizedText() {
 
         let splitBlocks = splitter.split(recognizedText)
 
         processedText = sorter.sort(splitBlocks)
 
-        let incoming = extractor.extractProduct(
+        let observation = extractor.extractProduct(
             from: processedText
         )
-        
+
+        let incoming = observation.product
+
         print("""
         ======== AGGREGATION DEBUG ========
 
         INCOMING:
+
         MIN QTY: \(String(describing: incoming.minQty))
+        Confidence: \(String(describing: observation.confidence(for: .minQty)))
+
         CTN QTY: \(String(describing: incoming.ctnQty))
+        Confidence: \(String(describing: observation.confidence(for: .ctnQty)))
+
+        PRICE: \(String(describing: incoming.price))
+        Confidence: \(String(describing: observation.confidence(for: .price)))
 
         CURRENT:
+
         MIN QTY: \(String(describing: scannedProduct.minQty))
         CTN QTY: \(String(describing: scannedProduct.ctnQty))
 
@@ -384,14 +546,13 @@ struct ContentView: View {
            currentID != incomingID {
 
             return
-
         }
 
         scannedProduct = aggregator.merge(
-            incoming: incoming
+            incoming: observation
         )
-
     }
+
     
     // MARK: - OCR Debugging View
 
@@ -446,22 +607,40 @@ struct ContentView: View {
 
     }
     
+    
     private func testObservation() {
 
         var observation = FieldObservation<Int>()
 
-        observation.observe(12)
-        observation.observe(6)
-        observation.observe(6)
-        observation.observe(6)
+        observation.observe(12, confidence: 0.55)
+        observation.observe(12, confidence: 0.60)
+        observation.observe(12, confidence: 0.65)
 
-        print("Best value:", observation.bestValue as Any)
+        observation.observe(6, confidence: 0.95)
+        observation.observe(6, confidence: 0.98)
 
-        print("Total:", observation.totalObservations)
+        print("""
+        ======== WEIGHTED OBSERVATION TEST ========
 
-        print("Agreement:", observation.agreement)
+        Observations: \(observation.observations)
 
+        Weighted scores: \(observation.weightedObservations)
+
+        Best value: \(String(describing: observation.bestValue))
+
+        Weighted agreement: \(observation.weightedAgreement)
+
+        Average confidence: \(observation.averageConfidence)
+
+        ===========================================
+        """)
+
+        assert(
+            observation.bestValue == 6,
+            "Weighted observation test failed"
+        )
     }
+
     
 }
 

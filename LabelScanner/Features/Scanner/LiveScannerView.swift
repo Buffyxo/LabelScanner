@@ -4,6 +4,8 @@ import VisionKit
 struct LiveScannerView: UIViewControllerRepresentable {
 
     @Binding var recognizedText: [RecognizedTextBlock]
+    
+    let scannerController: ScannerController
 
     func makeUIViewController(
         context: Context
@@ -21,6 +23,8 @@ struct LiveScannerView: UIViewControllerRepresentable {
 
         scanner.delegate = context.coordinator
 
+        scannerController.scanner = scanner
+        
         return scanner
     }
 
@@ -42,6 +46,11 @@ struct LiveScannerView: UIViewControllerRepresentable {
         coordinator: Coordinator
     ) {
         scanner.stopScanning()
+
+        if coordinator.parent.scannerController.scanner === scanner {
+
+            coordinator.parent.scannerController.scanner = nil
+        }
     }
 
     func makeCoordinator() -> Coordinator {

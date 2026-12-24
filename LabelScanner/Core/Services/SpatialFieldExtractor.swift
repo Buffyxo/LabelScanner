@@ -13,11 +13,18 @@ struct SpatialFieldExtractor {
         .price
     ]
     
+    // MARK: - Confidence Configuration
+
+    private let minimumSpatialConfidence: Double = 0.5
+
+    private let inlineMatchConfidence: Double = 0.95
+    
     // MARK: - Public Extraction Methods
+    
     
     func extractProduct(
         from blocks: [RecognizedTextBlock]
-    ) -> ScannedProduct {
+    ) -> ProductObservation {
 
         let matches = extractNumericalMatches(
             from: blocks
@@ -29,12 +36,12 @@ struct SpatialFieldExtractor {
             }
         )
 
-        // Preserve headings for vertical boundary detection,
-        // even when a heading also contains its value.
+        // Preserve headings for vertical boundary detection.
 
         let descriptionBlocks = blocks.filter { block in
 
             if !assignedIDs.contains(block.id) {
+
                 return true
             }
 
@@ -44,12 +51,10 @@ struct SpatialFieldExtractor {
                     field.rawValue,
                     in: block.text
                 )
-
             }
-
         }
 
-        return ScannedProduct(
+        let product = ScannedProduct(
 
             itemNumber:
                 extractItemNumber(from: blocks),
@@ -71,10 +76,14 @@ struct SpatialFieldExtractor {
                 matches[.price].flatMap {
                     priceParser.parse($0.value)
                 }
-
         )
 
+        return ProductObservation(
+            product: product,
+            matches: matches
+        )
     }
+
     
     func extractItemNumber(
         from blocks: [RecognizedTextBlock]
@@ -419,10 +428,20 @@ struct SpatialFieldExtractor {
             return nil
         }
 
+        print("""
+        ======== INLINE MATCH DEBUG ========
+        Field: \(field.rawValue)
+        Original text: \(block.text)
+        Extracted value: \(value)
+        Confidence: \(inlineMatchConfidence)
+        ====================================
+        """)
+        
         return FieldMatch(
             field: field,
             value: value,
-            sourceBlockIDs: [block.id]
+            sourceBlockIDs: [block.id],
+            confidence: inlineMatchConfidence
         )
 
     }
@@ -496,6 +515,7 @@ struct SpatialFieldExtractor {
     
     // MARK: - Spatial Field Matching
 
+    
     private func extractSpatialMatch(
         for field: ProductField,
         anchor: RecognizedTextBlock,
@@ -504,15 +524,23 @@ struct SpatialFieldExtractor {
         excluding assignedIDs: Set<UUID>
     ) -> FieldMatch? {
 
-        let candidates = blocks.filter { block in
+        let candidates = blocks.compactMap { block -> FieldMatch? in
 
             guard block.id != anchor.id,
                   !assignedIDs.contains(block.id) else {
 
-                return false
+                return nil
             }
 
             let text = normalizer.normalize(block.text)
+
+            guard isValidNumericalValue(
+                text,
+                for: field
+            ) else {
+
+                return nil
+            }
 
             let verticalDistance = rowDistance(
                 from: anchor,
@@ -534,59 +562,82 @@ struct SpatialFieldExtractor {
                 anchors: anchors
             )
 
-            let isValid = isValidNumericalValue(
-                text,
-                for: field
+            let confidence = spatialConfidence(
+                from: anchor,
+                to: block
             )
 
-            // Orientation-aware debugging
-
-            if isValid {
-
-                print("""
-                -------- SPATIAL DEBUG --------
-                Field: \(field.rawValue)
-                Candidate: \(text)
-                Row distance: \(verticalDistance)
-                Tolerance: \(tolerance)
-                Is to right: \(isToRight)
-                Closest field: \(closestField?.rawValue ?? "NONE")
-                Within tolerance: \(verticalDistance <= tolerance)
-                -------------------------------
-                """)
-            }
-
-            return isToRight
+            let accepted =
+                isToRight
                 && verticalDistance <= tolerance
                 && closestField == field
-                && isValid
+                && confidence >= minimumSpatialConfidence
+
+            // MARK: - Confidence Debugging
+
+            print("""
+            ======== CONFIDENCE DEBUG ========
+            Field: \(field.rawValue)
+            Candidate: \(text)
+            Row distance: \(verticalDistance)
+            Tolerance: \(tolerance)
+            Closest field: \(closestField?.rawValue ?? "NONE")
+            Confidence: \(String(format: "%.2f", confidence * 100))%
+            Accepted: \(accepted)
+            ==================================
+            """)
+
+            guard accepted else {
+
+                return nil
+            }
+
+            return FieldMatch(
+                field: field,
+                value: text,
+                sourceBlockIDs: [block.id],
+                confidence: confidence
+            )
         }
 
-        guard let nearest = candidates.min(by: {
+        return candidates.max {
 
-            rowDistance(
-                from: anchor,
-                to: $0
-            )
-            <
-            rowDistance(
-                from: anchor,
-                to: $1
-            )
-
-        }) else {
-
-            return nil
+            $0.confidence < $1.confidence
         }
-
-        return FieldMatch(
-            field: field,
-            value: normalizer.normalize(nearest.text),
-            sourceBlockIDs: [nearest.id]
-        )
     }
+
     
     // MARK: - Spatial Position Validation
+    
+    
+    private func spatialConfidence(
+        from anchor: RecognizedTextBlock,
+        to candidate: RecognizedTextBlock
+    ) -> Double {
+
+        let distance = rowDistance(
+            from: anchor,
+            to: candidate
+        )
+
+        let tolerance = rowTolerance(
+            for: anchor,
+            candidate: candidate
+        )
+
+        guard tolerance > 0,
+              tolerance.isFinite,
+              distance.isFinite else {
+
+            return 0
+        }
+
+        let confidence = 1.0 - Double(
+            distance / tolerance
+        )
+
+        return min(1.0, max(0.0, confidence))
+    }
 
     private func isRightOfAnchor(
         _ block: RecognizedTextBlock,

@@ -26,39 +26,65 @@ struct ScanAggregationService {
     // MARK: - Aggregation
 
     mutating func merge(
-        incoming: ScannedProduct
+        incoming: ProductObservation
     ) -> ScannedProduct {
 
-        // Ignore consecutive identical extraction results.
+        let product = incoming.product
 
-        guard incoming != lastObservation else {
+        // Ignore consecutive identical product values.
+
+        guard product != lastObservation else {
+
             return currentProduct
         }
 
-        lastObservation = incoming
+        lastObservation = product
+
+        // Text fields currently use unweighted voting.
 
         itemNumberObservation.observe(
-            incoming.itemNumber
+            product.itemNumber
         )
 
         descriptionObservation.observe(
-            incoming.description
+            product.description
         )
 
-        minQtyObservation.observe(
-            incoming.minQty
-        )
+        // Numerical fields use confidence-weighted voting.
 
-        ctnQtyObservation.observe(
-            incoming.ctnQty
-        )
+        if let confidence = incoming.confidence(
+            for: .minQty
+        ) {
 
-        priceObservation.observe(
-            incoming.price
-        )
+            minQtyObservation.observe(
+                product.minQty,
+                confidence: confidence
+            )
+        }
+
+        if let confidence = incoming.confidence(
+            for: .ctnQty
+        ) {
+
+            ctnQtyObservation.observe(
+                product.ctnQty,
+                confidence: confidence
+            )
+        }
+
+        if let confidence = incoming.confidence(
+            for: .price
+        ) {
+
+            priceObservation.observe(
+                product.price,
+                confidence: confidence
+            )
+        }
+
+        printObservationStatistics()
 
         return currentProduct
-
     }
 
     // MARK: - Aggregated Product
@@ -81,9 +107,36 @@ struct ScanAggregationService {
 
             price:
                 priceObservation.bestValue
-
         )
+    }
 
+    // MARK: - Debugging
+
+    private func printObservationStatistics() {
+
+        print("""
+        ======== WEIGHTED AGGREGATION ========
+
+        MIN QTY:
+        Observations: \(minQtyObservation.observations)
+        Weighted scores: \(minQtyObservation.weightedObservations)
+        Best value: \(String(describing: minQtyObservation.bestValue))
+        Agreement: \(minQtyObservation.weightedAgreement)
+
+        CTN QTY:
+        Observations: \(ctnQtyObservation.observations)
+        Weighted scores: \(ctnQtyObservation.weightedObservations)
+        Best value: \(String(describing: ctnQtyObservation.bestValue))
+        Agreement: \(ctnQtyObservation.weightedAgreement)
+
+        PRICE:
+        Observations: \(priceObservation.observations)
+        Weighted scores: \(priceObservation.weightedObservations)
+        Best value: \(String(describing: priceObservation.bestValue))
+        Agreement: \(priceObservation.weightedAgreement)
+
+        ======================================
+        """)
     }
 
     // MARK: - Reset
@@ -101,7 +154,5 @@ struct ScanAggregationService {
         priceObservation.reset()
 
         lastObservation = nil
-
     }
-
 }

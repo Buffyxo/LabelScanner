@@ -8,4 +8,5 @@ struct FieldMatch {
 
     let sourceBlockIDs: Set<UUID>
 
+    let confidence: Double
 }
