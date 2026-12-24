@@ -16,6 +16,61 @@ struct ContentView: View {
     @State private var staticOCRResults: [String] = []
     @State private var captureStatus = "Ready to capture"
     
+    private var cropSelectionView: some View {
+
+        Group {
+
+            if let image = capturedPhoto {
+
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFit()
+                    .overlay {
+
+                        GeometryReader { geometry in
+
+                            let width = geometry.size.width
+                            let height = geometry.size.height
+
+                            Rectangle()
+                                .fill(Color.green.opacity(0.15))
+                                .overlay {
+
+                                    Rectangle()
+                                        .stroke(
+                                            Color.green,
+                                            lineWidth: 2
+                                        )
+                                }
+                                .frame(
+                                    width: cropRect.width * width,
+                                    height: cropRect.height * height
+                                )
+                                .position(
+                                    x: cropRect.midX * width,
+                                    y: cropRect.midY * height
+                                )
+                        }
+                    }
+                    .frame(maxHeight: 350)
+            }
+        }
+    }
+
+    
+    // MARK: - Region Cropping State
+
+    @State private var cropX: Double = 0.45
+    @State private var cropY: Double = 0.55
+    @State private var cropWidth: Double = 0.25
+    @State private var cropHeight: Double = 0.10
+
+    @State private var croppedPhoto: UIImage?
+    @State private var croppedOCRResults: [String] = []
+
+    @State private var isRecognizingRegion = false
+    @State private var regionStatus = "Select a region"
+    
     // MARK: - UI State
 
     @State private var showExtractedData = true
@@ -26,8 +81,132 @@ struct ContentView: View {
     private let extractor = SpatialFieldExtractor()
     private let splitter = TextBlockSplitter()
     private let ocrService = OCRService()
+    private let imagePreprocessor =
+        ImagePreprocessingService()
 
     // MARK: - Computed Properties
+    
+    
+    private var regionOCRDebuggingSection: some View {
+
+        GroupBox("Region OCR Debugging") {
+
+            VStack(alignment: .leading, spacing: 16) {
+
+                if capturedPhoto != nil {
+
+                    cropSelectionView
+
+                    Text("Horizontal Position")
+
+                    Slider(
+                        value: $cropX,
+                        in: 0...0.95
+                    )
+
+                    Text("Vertical Position")
+
+                    Slider(
+                        value: $cropY,
+                        in: 0...0.95
+                    )
+
+                    Text("Crop Width")
+
+                    Slider(
+                        value: $cropWidth,
+                        in: 0.02...1.0
+                    )
+
+                    Text("Crop Height")
+
+                    Slider(
+                        value: $cropHeight,
+                        in: 0.02...1.0
+                    )
+
+                    Button {
+
+                        Task {
+
+                            await recognizeSelectedRegion()
+                        }
+
+                    } label: {
+
+                        Label(
+                            isRecognizingRegion
+                                ? "Recognizing..."
+                                : "Recognize Selected Region",
+                            systemImage: "viewfinder"
+                        )
+                        .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(isRecognizingRegion)
+
+                    Text(regionStatus)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+
+                    if let croppedPhoto {
+
+                        Divider()
+
+                        Text("Cropped Image")
+                            .font(.headline)
+
+                        Image(uiImage: croppedPhoto)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(maxHeight: 180)
+                    }
+
+                    Divider()
+
+                    Text("Region OCR Results")
+                        .font(.headline)
+
+                    if croppedOCRResults.isEmpty {
+
+                        Text("No results available")
+                            .foregroundStyle(.secondary)
+
+                    } else {
+
+                        ForEach(
+                            croppedOCRResults.indices,
+                            id: \.self
+                        ) { index in
+
+                            Text(croppedOCRResults[index])
+                                .textSelection(.enabled)
+                        }
+                    }
+
+                } else {
+
+                    Text("Capture a photo first.")
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .frame(
+                maxWidth: .infinity,
+                alignment: .leading
+            )
+        }
+    }
+
+    
+    private var cropRect: CGRect {
+
+        CGRect(
+            x: cropX,
+            y: cropY,
+            width: min(cropWidth, 1.0 - cropX),
+            height: min(cropHeight, 1.0 - cropY)
+        )
+    }
     
     private var displayedOCRText: [RecognizedTextBlock] {
 
@@ -159,6 +338,8 @@ struct ContentView: View {
             ScrollView {
 
                 VStack(spacing: 16) {
+                    
+                    regionOCRDebuggingSection
 
                     staticOCRDebuggingSection
 
@@ -416,11 +597,83 @@ struct ContentView: View {
     // MARK: - OCR Processing
     
     @MainActor
+    private func recognizeSelectedRegion() async {
+
+        guard let image = capturedPhoto,
+              !isRecognizingRegion else {
+
+            return
+        }
+
+        isRecognizingRegion = true
+
+        croppedPhoto = nil
+        croppedOCRResults = []
+
+        regionStatus = "Cropping image..."
+
+        defer {
+
+            isRecognizingRegion = false
+        }
+
+        guard let cropped = imagePreprocessor.crop(
+            image,
+            to: cropRect
+        ) else {
+
+            regionStatus = "Image cropping failed"
+
+            return
+        }
+
+        croppedPhoto = cropped
+
+        regionStatus = "Recognizing region..."
+
+        do {
+
+            let results = try await Task.detached(
+                priority: .userInitiated
+            ) {
+
+                try OCRService().recognizeText(
+                    in: cropped
+                )
+
+            }.value
+
+            croppedOCRResults = results
+
+            regionStatus = results.isEmpty
+                ? "No text recognized"
+                : "Recognized \(results.count) text blocks"
+
+            print("""
+            ======== REGION OCR RESULTS ========
+
+            \(results.joined(separator: "\n"))
+
+            ====================================
+            """)
+
+        } catch {
+
+            regionStatus = "Failed: \(error.localizedDescription)"
+        }
+    }
+
+    
+    @MainActor
     private func captureAndRecognize() async {
 
         guard !isCapturingPhoto else {
             return
         }
+        
+        croppedPhoto = nil
+        croppedOCRResults = []
+        regionStatus = "Select a region"
 
         isCapturingPhoto = true
 
