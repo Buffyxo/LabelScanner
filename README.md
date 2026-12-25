@@ -27,7 +27,7 @@ The goal is to allow users to scan multiple products, store their information an
 
 The application successfully extracts all five fields from a handwritten product label.
 
-\<img src="docs/images/successful-scan.webp" width="300" alt="Successful product label scan">
+<img src="docs/images/successful-scan.webp" width="300" alt="Successful product label scan">
 
 ### Current Recognition Issues
 
@@ -35,7 +35,20 @@ Recognition is not always consistent, particularly when dealing with isolated ha
 
 In the following examples, the minimum quantity should be 6. However, the scanner either incorrectly assigns 12 to the field or fails to detect the value entirely.
 
-\<table>   \<tr>     \<td>\<img src="docs/images/incorrect-quantity.webp" width="280" alt="Incorrect minimum quantity">\</td>     \<td>\<img src="docs/images/missing-quantity.webp" width="280" alt="Missing minimum quantity">\</td>   \</tr>   \<tr>     \<td align="center">Incorrect field assignment\</td>     \<td align="center">Missing handwritten digit\</td>   \</tr> \</table>
+<table>
+  <tr>
+    <td align="center">
+      <img src="docs/images/incorrect-quantity.webp" width="280" alt="Incorrect minimum quantity">
+    </td>
+    <td align="center">
+      <img src="docs/images/missing-quantity.webp" width="280" alt="Missing handwritten digit">
+    </td>
+  </tr>
+  <tr>
+    <td align="center">Incorrect field assignment</td>
+    <td align="center">Missing handwritten digit</td>
+  </tr>
+</table>
 
 ## Technical Implementation
 
