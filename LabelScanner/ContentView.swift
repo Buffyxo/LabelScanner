@@ -15,6 +15,9 @@ struct ContentView: View {
     @State private var capturedPhoto: UIImage?
     @State private var staticOCRResults: [String] = []
     @State private var captureStatus = "Ready to capture"
+    @State private var preprocessingMode:
+        ImagePreprocessingMode = .original
+    @State private var preprocessedPhoto: UIImage?
     
     private var cropSelectionView: some View {
 
@@ -124,6 +127,25 @@ struct ContentView: View {
                         value: $cropHeight,
                         in: 0.02...1.0
                     )
+                    
+                    Divider()
+
+                    Text("Image Preprocessing")
+                        .font(.headline)
+
+                    Picker(
+                        "Preprocessing Mode",
+                        selection: $preprocessingMode
+                    ) {
+
+                        ForEach(ImagePreprocessingMode.allCases) { mode in
+
+                            Text(mode.rawValue)
+                                .tag(mode)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .disabled(isRecognizingRegion)
 
                     Button {
 
@@ -163,6 +185,30 @@ struct ContentView: View {
                     }
 
                     Divider()
+                    
+                    
+                    if let preprocessedPhoto {
+
+                        Divider()
+
+                        Text("Preprocessed Image")
+                            .font(.headline)
+
+                        Image(uiImage: preprocessedPhoto)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(maxHeight: 180)
+
+                        if let cgImage = preprocessedPhoto.cgImage {
+
+                            Text(
+                                "Resolution: \(cgImage.width) × \(cgImage.height)"
+                            )
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        }
+                    }
+
 
                     Text("Region OCR Results")
                         .font(.headline)
@@ -598,6 +644,8 @@ struct ContentView: View {
     
     @MainActor
     private func recognizeSelectedRegion() async {
+        
+        preprocessedPhoto = nil
 
         guard let image = capturedPhoto,
               !isRecognizingRegion else {
@@ -629,21 +677,93 @@ struct ContentView: View {
 
         croppedPhoto = cropped
 
+        regionStatus = "Preprocessing image..."
+
+        let selectedMode = preprocessingMode
+
+        let processedImage = imagePreprocessor.preprocess(
+            cropped,
+            mode: selectedMode
+        )
+
+        preprocessedPhoto = processedImage
+
         regionStatus = "Recognizing region..."
+
+        print("Preprocessing mode: \(selectedMode.rawValue)")
 
         do {
 
-            let results = try await Task.detached(
+            
+            let blocks = try await Task.detached(
                 priority: .userInitiated
             ) {
 
-                try OCRService().recognizeText(
-                    in: cropped
+                try OCRService().recognizeTextBlocks(
+                    in: processedImage
                 )
 
             }.value
 
+            let splitBlocks = splitter.split(blocks)
+
+            let sortedBlocks = sorter.sort(splitBlocks)
+
+            let results = sortedBlocks.map { $0.text }
+
             croppedOCRResults = results
+
+            for block in sortedBlocks {
+
+                print("""
+                ======== REGION GEOMETRY ========
+
+                Text: \(block.text)
+
+                X: \(block.bounds.minX)
+                Y: \(block.bounds.minY)
+
+                Width: \(block.width)
+                Height: \(block.height)
+
+                Angle: \(block.angleDegrees)
+
+                ================================
+                """)
+            }
+            
+            
+            let observation = extractor.extractProduct(
+                from: sortedBlocks
+            )
+
+            let product = observation.product
+
+            print("""
+            ======== REGION FIELD EXTRACTION ========
+
+            MIN QTY:
+            \(String(describing: product.minQty))
+
+            CTN QTY:
+            \(String(describing: product.ctnQty))
+
+            PRICE:
+            \(String(describing: product.price))
+
+            MIN QTY Confidence:
+            \(String(describing: observation.confidence(for: .minQty)))
+
+            CTN QTY Confidence:
+            \(String(describing: observation.confidence(for: .ctnQty)))
+
+            PRICE Confidence:
+            \(String(describing: observation.confidence(for: .price)))
+
+            =========================================
+            """)
+
+
 
             regionStatus = results.isEmpty
                 ? "No text recognized"
